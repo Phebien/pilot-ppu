@@ -10,6 +10,7 @@ const OwnShip = {
   gpsFromBowM: 230,
   gpsFromPortM: 20,
   liveMode: false,
+  firstFixDone: false,
   watchId: null,
   mapRef: null,
   marker: null,
@@ -45,12 +46,10 @@ const OwnShip = {
       radius: 0, color: '#58a6ff', weight: 1, fillOpacity: 0.1
     }).addTo(map);
 
-    // Re-render scale immediately whenever user zooms in/out
     map.on('zoomend', () => this.renderGraphics());
     this.renderGraphics();
   },
 
-    // Compute true-scale geographic ship outline relative to Bridge GPS position
   computeHullCoords(lat, lng, hdgDeg, lengthM, beamM, gpsFromBowM = lengthM / 2, gpsFromPortM = beamM / 2) {
     const rad = (hdgDeg * Math.PI) / 180;
     const sinH = Math.sin(rad);
@@ -58,20 +57,18 @@ const OwnShip = {
     const metersPerDegLat = 111132;
     const metersPerDegLng = 111320 * Math.cos((lat * Math.PI) / 180);
 
-    // Distances from GPS antenna to Bow, Stern, Port, and Starboard edges
     const distBow = gpsFromBowM;
     const distStern = lengthM - gpsFromBowM;
     const distPort = gpsFromPortM;
     const distStbd = beamM - gpsFromPortM;
     const shoulderY = distBow - Math.min(beamM * 0.9, lengthM * 0.22);
 
-    // Hull corners in meters relative to GPS antenna (x = starboard, y = forward)
     const localPts = [
-      [0, distBow],                // Bow tip
-      [distStbd, shoulderY],       // Starboard bow shoulder
-      [distStbd, -distStern],      // Starboard stern
-      [-distPort, -distStern],     // Port stern
-      [-distPort, shoulderY]       // Port bow shoulder
+      [0, distBow],
+      [distStbd, shoulderY],
+      [distStbd, -distStern],
+      [-distPort, -distStern],
+      [-distPort, shoulderY]
     ];
 
     return localPts.map(([x, y]) => {
@@ -86,6 +83,7 @@ const OwnShip = {
 
   toggleLiveGPS(map) {
     this.liveMode = !this.liveMode;
+    this.firstFixDone = false;
     const btn = document.getElementById('btn-gps');
     const sourceLabel = document.getElementById('gps-source');
     const simControls = document.getElementById('sim-controls');
@@ -98,9 +96,9 @@ const OwnShip = {
       }
 
       btn.classList.add('active');
-      sourceLabel.innerText = 'CONNECTING...';
+      sourceLabel.innerText = 'WAIT...';
       sourceLabel.style.color = '#58a6ff';
-      simControls.style.display = 'none';
+      if (simControls) simControls.style.display = 'none';
 
       this.watchId = navigator.geolocation.watchPosition(
         (pos) => {
@@ -116,34 +114,44 @@ const OwnShip = {
             this.cog = rawHeading;
           }
 
-          sourceLabel.innerText = 'LIVE GPS';
+          sourceLabel.innerText = 'LIVE';
           sourceLabel.style.color = '#3fb950';
 
           this.accuracyCircle.setLatLng([this.lat, this.lng]);
           this.accuracyCircle.setRadius(pos.coords.accuracy || 15);
           this.renderGraphics();
-          map.panTo([this.lat, this.lng]);
+
+          if (!this.firstFixDone) {
+            map.setView([this.lat, this.lng], 15);
+            this.firstFixDone = true;
+          }
         },
         (err) => {
-          sourceLabel.innerText = 'GPS ERR';
+          sourceLabel.innerText = 'ERR';
           sourceLabel.style.color = '#f85149';
-          alert('GPS Error: ' + err.message + '\nMake sure Location Services are turned ON.');
+          alert('GPS Error: ' + err.message);
         },
         { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }
       );
-    } else {
+      
+        } else {
       if (this.watchId !== null) {
         navigator.geolocation.clearWatch(this.watchId);
         this.watchId = null;
       }
+      this.lat = PPU_CONFIG.startLat;
+      this.lng = PPU_CONFIG.startLng;
       btn.classList.remove('active');
-      sourceLabel.innerText = 'SIMULATOR';
+      sourceLabel.innerText = 'SIM';
       sourceLabel.style.color = '#d29922';
-      simControls.style.display = 'flex';
+      if (simControls) simControls.style.display = 'grid';
       this.accuracyCircle.setRadius(0);
+      this.renderGraphics();
+      map.setView([this.lat, this.lng], 14);
     }
   },
-    togglePrediction() {
+
+  togglePrediction() {
     this.predictionOn = !this.predictionOn;
     const btn = document.getElementById('btn-pred-toggle');
     if (btn) {
@@ -154,7 +162,6 @@ const OwnShip = {
   },
 
   update() {
-    // Sync length if user updates LOA in Anchor Watch box
     const loaInput = document.getElementById('anc-loa');
     if (loaInput && parseFloat(loaInput.value) > 0) {
       this.lengthM = parseFloat(loaInput.value);
@@ -173,11 +180,10 @@ const OwnShip = {
     this.renderGraphics();
   },
 
-   renderGraphics() {
+  renderGraphics() {
     if (!this.mapRef) return;
     const zoom = this.mapRef.getZoom();
 
-    // 1. Draw Own Ship (True-scale L x W when zoomed in >= 15, icon when zoomed out)
     if (zoom >= 15) {
       this.marker.setOpacity(0);
       const hullCoords = this.computeHullCoords(
@@ -195,7 +201,6 @@ const OwnShip = {
       this.hullPolygon.setStyle({ opacity: 0, fillOpacity: 0 });
     }
 
-    // 2. Speed Vector (1 to 60 minutes along COG)
     const vecInput = document.getElementById('vec-mins');
     const mins = vecInput ? Math.min(60, Math.max(1, parseFloat(vecInput.value) || 6)) : 6;
     this.vectorMins = mins;
@@ -206,12 +211,10 @@ const OwnShip = {
     const endLng = this.lng + (distMeters * Math.sin(cogRad)) / (111320 * Math.cos((this.lat * Math.PI) / 180));
     this.headingLine.setLatLngs([[this.lat, this.lng], [endLat, endLng]]);
 
-    // 3. Curved Ship Prediction (Ghost Hulls along Rate of Turn)
     this.ghostHulls.forEach(g => this.mapRef.removeLayer(g));
-    this.ghostHulls = [];
+    this.ghostHulls = new Array();
 
     if (this.predictionOn && this.sog > 0.2) {
-      // Draw 4 evenly spaced ghost ships over the chosen vector window (capped at 15 min for turn clarity)
       const predTotalMins = Math.min(mins, 15);
       const steps = 4;
       const stepMins = predTotalMins / steps;
@@ -221,7 +224,6 @@ const OwnShip = {
       let simHdg = this.hdg;
 
       for (let i = 1; i <= steps; i++) {
-        // Advance heading & position step by step
         const subSeconds = Math.round(stepMins * 60);
         for (let s = 0; s < subSeconds; s += 5) {
           simHdg = (simHdg + (this.rot / 60) * 5 + 360) % 360;

@@ -6,36 +6,80 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof ChartRuler !== 'undefined') ChartRuler.init(map);
   if (typeof ChartOverlay !== 'undefined') ChartOverlay.init(map);
   if (typeof RoutePlanner !== 'undefined') RoutePlanner.init(map);
+  if (typeof EblVrm !== 'undefined') EblVrm.init(map);
 
   const onClick = (id, handler) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('click', handler);
   };
 
-  // Show / Hide Dashboard Panel
-  onClick('btn-panel', (e) => {
-    const panel = document.getElementById('conning-panel');
-    if (panel) {
-      panel.classList.toggle('hidden');
-      e.currentTarget.classList.toggle('active', !panel.classList.contains('hidden'));
-    }
-  });
-    // Speed Vector & Curved Ship Prediction
-  onClick('btn-pred-toggle', () => OwnShip.togglePrediction());
-  const vecInput = document.getElementById('vec-mins');
-  if (vecInput) {
-    vecInput.addEventListener('input', () => OwnShip.renderGraphics());
-  }
+    // Format Decimal Degrees into Marine DDM (e.g. 03°00.123'N)
+  const fmtDDM = (val, isLat) => {
+    const dir = isLat ? (val >= 0 ? 'N' : 'S') : (val >= 0 ? 'E' : 'W');
+    const abs = Math.abs(val);
+    const deg = Math.floor(abs);
+    const min = ((abs - deg) * 60).toFixed(3).padStart(6, '0');
+    const padDeg = String(deg).padStart(isLat ? 2 : 3, '0');
+    return `${padDeg}°${min}'${dir}`;
+  };
 
-    // Waypoint Route & Safe Corridor
-  onClick('btn-route', (e) => {
-    const box = document.getElementById('route-box');
-    if (box) {
-      box.classList.toggle('hidden');
-      e.currentTarget.classList.toggle('active', !box.classList.contains('hidden'));
-    }
-  });
+  // Update Cursor Position + True Bearing & Range from Own Ship on mouse move or tablet tap
+  const updateCursorHUD = (latlng) => {
+    const curPosEl = document.getElementById('hud-cur-pos');
+    const curBrgEl = document.getElementById('hud-cur-brg');
+    if (!curPosEl || !curBrgEl || !latlng) return;
 
+    curPosEl.innerText = `${fmtDDM(latlng.lat, true)} ${fmtDDM(latlng.lng, false)}`;
+
+    const shipPos = L.latLng(OwnShip.lat, OwnShip.lng);
+    const distM = shipPos.distanceTo(latlng);
+    const distNM = (distM / 1852).toFixed(2);
+
+    const lat1 = (shipPos.lat * Math.PI) / 180;
+    const lat2 = (latlng.lat * Math.PI) / 180;
+    const dLng = ((latlng.lng - shipPos.lng) * Math.PI) / 180;
+    const y = Math.sin(dLng) * Math.cos(lat2);
+    const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+    const brg = (((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
+
+    curBrgEl.innerText = `${brg.toFixed(1).padStart(5, '0')}° / ${distNM} NM (${Math.round(distM)}m)`;
+  };
+
+  map.on('mousemove', (e) => updateCursorHUD(e.latlng));
+  map.on('click', (e) => updateCursorHUD(e.latlng));
+
+  // Opens one tool drawer at a time; hides drawer completely if tapped again
+  const toggleDrawerCard = (boxId, btnId) => {
+    const drawer = document.getElementById('tool-drawer');
+    const cards = [
+      ['route-box', 'btn-route'],
+      ['overlay-box', 'btn-overlay'],
+      ['ship-dim-box', 'btn-ship-dim'],
+      ['ais-box', 'btn-ais'],
+      ['anchor-box', 'btn-anchor']
+    ];
+
+    let anyOpen = false;
+    cards.forEach(([bId, buttonId]) => {
+      const box = document.getElementById(bId);
+      const btn = document.getElementById(buttonId);
+      if (!box || !btn) return;
+      if (bId === boxId) {
+        const willOpen = box.classList.contains('hidden');
+        box.classList.toggle('hidden', !willOpen);
+        btn.classList.toggle('active', willOpen);
+        if (willOpen) anyOpen = true;
+      } else {
+        box.classList.add('hidden');
+        btn.classList.remove('active');
+      }
+    });
+
+    if (drawer) drawer.classList.toggle('hidden', !anyOpen);
+  };
+
+  // 1. Waypoint Route & Safe Corridor
+  onClick('btn-route', () => toggleDrawerCard('route-box', 'btn-route'));
   onClick('btn-rt-add-coord', () => RoutePlanner.addWaypointFromInputs());
   onClick('btn-rt-draw', () => RoutePlanner.toggleDrawing());
   onClick('btn-rt-reverse', () => RoutePlanner.reverseRoute());
@@ -51,22 +95,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Multi-Chart Image Overlay
-  onClick('btn-overlay', (e) => {
-    const box = document.getElementById('overlay-box');
-    if (box) {
-      box.classList.toggle('hidden');
-      e.currentTarget.classList.toggle('active', !box.classList.contains('hidden'));
-    }
-  });
+  // 2. Multi-Chart Image Overlay
+  onClick('btn-overlay', () => toggleDrawerCard('overlay-box', 'btn-overlay'));
 
-    const ovlFile = document.getElementById('ovl-file');
+  const ovlFile = document.getElementById('ovl-file');
   if (ovlFile) {
     ovlFile.addEventListener('change', (e) => {
-      if (typeof ChartOverlay === 'undefined') {
-        alert('Error: js/chart-overlay.js is missing or empty!');
-        return;
-      }
       ChartOverlay.handleFileSelect(e.target.files[0]);
       e.target.value = '';
     });
@@ -75,26 +109,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const ovlOpacity = document.getElementById('ovl-opacity');
   if (ovlOpacity) {
     ovlOpacity.addEventListener('input', (e) => {
-      const val = parseFloat(e.target.value);
-      document.getElementById('lbl-ovl-op').innerText = Math.round(val * 100) + '%';
-      ChartOverlay.setOpacityAll(val);
+      const pct = Math.min(100, Math.max(10, parseFloat(e.target.value) || 75));
+      ChartOverlay.setOpacityAll(pct / 100);
     });
   }
 
   onClick('btn-ovl-pins', () => ChartOverlay.togglePins());
-  onClick('btn-ovl-clear', () => {
-    ChartOverlay.clearAll();
-    ChartOverlay.setStatus('All chart images removed.');
-  });
+  onClick('btn-ovl-clear', () => ChartOverlay.clearAll());
 
-  // Own-Ship L x W Dimension Settings
-  onClick('btn-ship-dim', (e) => {
-    const box = document.getElementById('ship-dim-box');
-    if (box) {
-      box.classList.toggle('hidden');
-      e.currentTarget.classList.toggle('active', !box.classList.contains('hidden'));
-    }
-  });
+  // 3. Own-Ship Dimensions, Vector & Predictor
+  onClick('btn-ship-dim', () => toggleDrawerCard('ship-dim-box', 'btn-ship-dim'));
+  onClick('btn-pred-toggle', () => OwnShip.togglePrediction());
+
+  const vecInput = document.getElementById('vec-mins');
+  if (vecInput) {
+    vecInput.addEventListener('input', () => OwnShip.renderGraphics());
+  }
 
   onClick('btn-ship-apply', () => {
     const loa = parseFloat(document.getElementById('ship-loa').value) || 280;
@@ -121,27 +151,29 @@ document.addEventListener('DOMContentLoaded', () => {
     if (typeof AISTraffic !== 'undefined') AISTraffic.update();
     if (typeof AnchorWatch !== 'undefined') AnchorWatch.check(OwnShip.lat, OwnShip.lng);
     if (typeof RoutePlanner !== 'undefined') RoutePlanner.checkShip(OwnShip.lat, OwnShip.lng);
+    if (typeof EblVrm !== 'undefined') EblVrm.updateShipPosition(OwnShip.lat, OwnShip.lng);
 
     document.getElementById('val-hdg').innerText = OwnShip.hdg.toFixed(1).padStart(5, '0');
     document.getElementById('val-cog').innerText = OwnShip.cog.toFixed(1).padStart(5, '0');
     document.getElementById('val-sog').innerText = OwnShip.sog.toFixed(1);
     document.getElementById('val-rot').innerText = (OwnShip.rot >= 0 ? '+' : '') + OwnShip.rot.toFixed(1);
+     const shipHudEl = document.getElementById('hud-ship-pos');
+    if (shipHudEl) shipHudEl.innerText = `${fmtDDM(OwnShip.lat, true)} ${fmtDDM(OwnShip.lng, false)}`;
   }, 1000);
 
-  // Simulator Sliders
-  const spdSlider = document.getElementById('ctrl-spd');
-  if (spdSlider) {
-    spdSlider.addEventListener('input', (e) => {
-      OwnShip.sog = parseFloat(e.target.value);
-      document.getElementById('lbl-spd').innerText = OwnShip.sog.toFixed(1) + ' kn';
+        
+  // Simulator Inputs
+  const spdInput = document.getElementById('ctrl-spd');
+  if (spdInput) {
+    spdInput.addEventListener('input', (e) => {
+      OwnShip.sog = parseFloat(e.target.value) || 0;
     });
   }
 
-  const rotSlider = document.getElementById('ctrl-rot');
-  if (rotSlider) {
-    rotSlider.addEventListener('input', (e) => {
-      OwnShip.rot = parseFloat(e.target.value);
-      document.getElementById('lbl-rot').innerText = OwnShip.rot.toFixed(1) + ' °/min';
+  const rotInput = document.getElementById('ctrl-rot');
+  if (rotInput) {
+    rotInput.addEventListener('input', (e) => {
+      OwnShip.rot = parseFloat(e.target.value) || 0;
     });
   }
 
@@ -149,21 +181,14 @@ document.addEventListener('DOMContentLoaded', () => {
   onClick('btn-mode', () => {
     document.body.classList.toggle('night-mode');
     const isNight = document.body.classList.contains('night-mode');
-    document.getElementById('mode-label').innerText = isNight ? 'NIGHT' : 'DAY';
     document.getElementById('btn-mode').innerText = isNight ? '☀️' : '🌙';
   });
 
   // Live Device GPS Toggle
   onClick('btn-gps', () => OwnShip.toggleLiveGPS(map));
 
-  // AIS Receiver Panel & Controls
-  onClick('btn-ais', (e) => {
-    const box = document.getElementById('ais-box');
-    if (box) {
-      box.classList.toggle('hidden');
-      e.currentTarget.classList.toggle('active', !box.classList.contains('hidden'));
-    }
-  });
+  // 4. AIS Receiver Panel & Controls
+  onClick('btn-ais', () => toggleDrawerCard('ais-box', 'btn-ais'));
 
   const aisMode = document.getElementById('ais-mode');
   if (aisMode) {
@@ -177,8 +202,15 @@ document.addEventListener('DOMContentLoaded', () => {
   onClick('btn-ais-connect', () => AISTraffic.connect());
   onClick('btn-ais-clear', () => AISTraffic.clearAll());
 
-  // Anchor Watch Panel & Buttons
-  onClick('btn-anchor', () => AnchorWatch.togglePanel(OwnShip.lat, OwnShip.lng));
+  // 5. Anchor Watch Panel & Buttons
+  onClick('btn-anchor', () => {
+    toggleDrawerCard('anchor-box', 'btn-anchor');
+    AnchorWatch.panelOpen = !document.getElementById('anchor-box').classList.contains('hidden');
+    if (AnchorWatch.panelOpen && !AnchorWatch.active) {
+      AnchorWatch.updateInputsFromDecimal(OwnShip.lat, OwnShip.lng);
+    }
+  });
+
   onClick('btn-anc-ship', () => AnchorWatch.setAnchor(OwnShip.lat, OwnShip.lng));
   onClick('btn-anc-pick', () => AnchorWatch.startPicking());
   onClick('btn-anc-set', () => {
@@ -196,6 +228,15 @@ document.addEventListener('DOMContentLoaded', () => {
     ChartRuler.clearGraphics();
     ChartRuler.updateBanner('Ruler Active: Tap first point (A) on the chart.');
   });
+
+// Dedicated Bottom-Right EBL / VRM Controls
+onClick('btn-ev-toggle', () => EblVrm.toggleActive());
+onClick('btn-ev-ship', () => EblVrm.centerOnShip());
+onClick('btn-ev-offset', () => EblVrm.startOffsetPick());
+['ev-brg', 'ev-rng', 'ev-unit'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => EblVrm.updateFromInputs());
+});
 
   // Center on Own Ship
   onClick('btn-center', () => map.setView([OwnShip.lat, OwnShip.lng], 15));
