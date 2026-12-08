@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PILOT PPU</title>
+  <link rel="stylesheet" href="lib/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="manifest" href="manifest.json" />
+
+</head>
+<body>
+  <div id="map"></div>
+
+  <div id="toolbar">
+    <button class="tool-btn active" id="btn-panel" title="Show / Hide Dashboard">📊</button>
+    <button class="tool-btn" id="btn-mode" title="Day / Night Mode">🌙</button>
+    <button class="tool-btn" id="btn-gps" title="Toggle Live Device GPS">📡</button>
+    <button class="tool-btn" id="btn-route" title="Waypoint Route & Safe Corridor">🧭</button>
+    <button class="tool-btn" id="btn-overlay" title="Multi-Chart Image Overlay">🖼️</button>
+    <button class="tool-btn" id="btn-ship-dim" title="Own-Ship L x W Dimensions">⚙️</button>
+    <button class="tool-btn" id="btn-ais" title="AIS Data Source">🚢</button>
+    <button class="tool-btn" id="btn-anchor" title="Anchor Watch">⚓</button>
+    <button class="tool-btn" id="btn-ruler" title="Distance & Bearing Ruler">📏</button>
+    <button class="tool-btn" id="btn-center" title="Center on Ship">🎯</button>
+  </div>
+
+  <div id="conning-panel">
+    <div class="panel-header">
+      <span>PILOT PPU</span>
+      <span id="gps-source" style="color:#d29922;">SIMULATOR</span>
+      <span id="mode-label">DAY</span>
+    </div>
+
+    <div class="data-grid">
+      <div class="data-box">
+        <div class="data-label">HDG (True)</div>
+        <div class="data-val"><span id="val-hdg">055.0</span><span class="data-unit">°</span></div>
+      </div>
+          <!-- Speed Vector & Curved Ship Prediction Controls -->
+    <div class="anchor-inputs" style="margin-bottom:8px;">
+      <div>
+        <label>Vector (1-60 min)</label>
+        <input type="number" id="vec-mins" min="1" max="60" value="6">
+      </div>
+      <div>
+        <label>Ship Predictor</label>
+        <button id="btn-pred-toggle" class="mini-btn" style="width:100%; height:24px;">OFF</button>
+      </div>
+      <div class="data-box">
+        <div class="data-label">ROT</div>
+        <div class="data-val" style="color:#f85149;"><span id="val-rot">+0.0</span><span class="data-unit">°/m</span></div>
+      </div>
+      <div class="data-box">
+        <div class="data-label">SOG</div>
+        <div class="data-val"><span id="val-sog">12.0</span><span class="data-unit">kn</span></div>
+      </div>
+      <div class="data-box">
+        <div class="data-label">COG</div>
+        <div class="data-val"><span id="val-cog">056.0</span><span class="data-unit">°</span></div>
+      </div>
+         <!-- Waypoint Route & Port/Stbd Safe Margin Box -->
+    <div id="route-box" class="status-card hidden">
+      <div class="panel-header" style="margin-bottom:6px; font-size:11px;">
+        <span>🧭 ROUTE & SAFE CORRIDOR</span>
+        <select id="rt-unit" style="background:#161b22; border:1px solid #30363d; color:#58a6ff; border-radius:3px; font-size:10px; padding:1px 4px;">
+          <option value="m" selected>Meters (m)</option>
+          <option value="nm">Nautical Miles (NM)</option>
+        </select>
+      </div>
+
+      <div class="anchor-inputs">
+        <div><label style="color:#f85149;">Port Margin</label><input type="number" id="rt-port-m" min="0.01" max="2000" step="0.05" value="100"></div>
+        <div><label style="color:#3fb950;">Stbd Margin</label><input type="number" id="rt-stbd-m" min="0.01" max="2000" step="0.05" value="100"></div>
+      </div>
+
+      <div class="ddm-group">
+        <label>Add WP Latitude (Deg° Min')</label>
+        <div class="ddm-row">
+          <input type="number" id="rt-lat-deg" min="0" max="90" placeholder="02" style="width:45px;"><span>°</span>
+          <input type="number" id="rt-lat-min" min="0" max="59.9999" step="0.001" placeholder="58.500" style="flex:1; min-width:60px;"><span>'</span>
+          <select id="rt-lat-dir" style="width:40px;"><option value="N" selected>N</option><option value="S">S</option></select>
+        </div>
+      </div>
+
+      <div class="ddm-group">
+        <label>Add WP Longitude (Deg° Min')</label>
+        <div class="ddm-row">
+          <input type="number" id="rt-lng-deg" min="0" max="180" placeholder="101" style="width:45px;"><span>°</span>
+          <input type="number" id="rt-lng-min" min="0" max="59.9999" step="0.001" placeholder="20.100" style="flex:1; min-width:60px;"><span>'</span>
+          <select id="rt-lng-dir" style="width:40px;"><option value="E" selected>E</option><option value="W">W</option></select>
+        </div>
+      </div>
+
+     <div class="anchor-btns" style="margin-top:6px;">
+        <button id="btn-rt-add-coord" class="mini-btn primary">+ Add Coord WP</button>
+        <button id="btn-rt-draw" class="mini-btn">Tap on Chart</button>
+        <button id="btn-rt-reverse" class="mini-btn">⇄ Reverse</button>
+        <button id="btn-rt-clear" class="mini-btn danger">Clear Route</button>
+      </div>
+
+      <div id="rt-xte-info" style="font-size:10px; margin-top:6px; color:#8b949e;">Enter Deg/Min or tap "Tap on Chart" to plot waypoints.</div>
+      <div id="rt-legs" style="margin-top:4px; max-height:70px; overflow-y:auto;"></div>
+    </div>
+
+    <!-- Multi-Chart Image Overlay Box -->
+    <div id="overlay-box" class="status-card hidden">
+      <div class="panel-header" style="margin-bottom:6px; font-size:11px;">
+        <span>🖼️ MULTI-CHART OVERLAY</span>
+      </div>
+      <input type="file" id="ovl-file" accept="image/*" style="width:100%; font-size:11px; color:#c9d1d9; margin-bottom:6px;">
+      <div class="anchor-inputs">
+        <div style="grid-column: span 2;">
+          <label>Transparency % (10 - 100)</label>
+          <input type="number" id="ovl-opacity" min="10" max="100" step="5" value="75">
+        </div>
+      </div>
+      <div class="anchor-btns">
+        <button id="btn-ovl-pins" class="mini-btn">Hide Pins</button>
+        <button id="btn-ovl-clear" class="mini-btn danger">Clear All</button>
+      </div>
+      <div id="ovl-list"></div>
+      <div id="ovl-status" style="font-size:10px; margin-top:5px; color:#8b949e;">Upload chart image(s), then drag green (✥) & blue pins to align.</div>
+    </div>
+    <!-- Own-Ship Dimensions (L x W) Box -->
+    <div id="ship-dim-box" class="status-card hidden">
+      <div class="panel-header" style="margin-bottom:6px; font-size:11px;">
+        <span>⚙️ OWN-SHIP DIMENSIONS</span>
+        <span id="ship-dim-label" style="color:#3fb950;">280m × 40m</span>
+      </div>
+      <div class="anchor-inputs">
+        <div><label>Length LOA (m)</label><input type="number" id="ship-loa" min="15" max="450" value="280"></div>
+        <div><label>Beam Width (m)</label><input type="number" id="ship-beam" min="4" max="75" value="40"></div>
+        <div style="grid-column: span 2;"><label>Bridge from Aft (m) [Center]</label><input type="number" id="ship-bridge-aft" min="0" max="450" value="50"></div>
+      </div>
+      <div class="anchor-btns">
+        <button id="btn-ship-apply" class="mini-btn primary" style="grid-column: span 2;">Apply Vessel Dimensions</button>
+      </div>
+    </div>
+
+    <!-- AIS Receiver Box -->
+    <div id="ais-box" class="status-card hidden">
+      <div class="panel-header" style="margin-bottom:6px; font-size:11px;">
+        <span>🚢 AIS RECEIVER</span>
+        <span id="ais-status" style="color:#d29922;">SIMULATOR</span>
+      </div>
+      <div class="ddm-group">
+        <label>Connection Mode</label>
+        <select id="ais-mode" style="width:100%; background:#161b22; border:1px solid #30363d; color:#e6edf3; padding:4px; border-radius:3px; font-size:11px;">
+          <option value="sim">Port Klang Simulator</option>
+          <option value="wifi">Wi-Fi / Pilot Plug (Auto-Scan)</option>
+          <option value="internet">Internet AIS (AISStream Key)</option>
+        </select>
+      </div>
+      <div id="ais-wifi-fields" class="ddm-group hidden">
+        <label>Ship IP : Port (Leave blank to Auto-Scan)</label>
+        <input type="text" id="ais-manual-ip" placeholder="Auto-Scan (e.g. 192.168.1.1:10110)" style="width:100%; background:#161b22; border:1px solid #30363d; color:#e6edf3; padding:4px; border-radius:3px; font-size:11px; font-family:monospace;">
+      </div>
+      <div id="ais-net-fields" class="ddm-group hidden">
+        <label>AISStream.io API Key</label>
+        <input type="text" id="ais-api-key" placeholder="Paste free API key..." style="width:100%; background:#161b22; border:1px solid #30363d; color:#e6edf3; padding:4px; border-radius:3px; font-size:11px; font-family:monospace;">
+      </div>
+      <div class="anchor-btns" style="margin-top:6px;">
+        <button id="btn-ais-connect" class="mini-btn primary">Connect</button>
+        <button id="btn-ais-clear" class="mini-btn danger">Clear Targets</button>
+      </div>
+      <div id="ais-info" style="font-size:10px; margin-top:5px; color:#8b949e;">Targets active: 3 (Simulated)</div>
+    </div>
+    <!-- Enhanced Anchor Watch Box -->
+    <div id="anchor-box" class="status-card hidden">
+      <div class="panel-header" style="margin-bottom:6px; font-size:11px;">
+        <span>⚓ ANCHOR WATCH</span>
+        <span id="anchor-status" style="color:#8b949e;">STANDBY</span>
+      </div>
+      <div class="ddm-group">
+        <label>Latitude (Deg° Min')</label>
+        <div class="ddm-row">
+          <input type="number" id="anc-lat-deg" min="0" max="90" placeholder="02"><span>°</span>
+          <input type="number" id="anc-lat-min" min="0" max="59.9999" step="0.001" placeholder="59.100"><span>'</span>
+          <select id="anc-lat-dir"><option value="N" selected>N</option><option value="S">S</option></select>
+        </div>
+      </div>
+      <div class="ddm-group">
+        <label>Longitude (Deg° Min')</label>
+        <div class="ddm-row">
+          <input type="number" id="anc-lng-deg" min="0" max="180" placeholder="101"><span>°</span>
+          <input type="number" id="anc-lng-min" min="0" max="59.9999" step="0.001" placeholder="20.700"><span>'</span>
+          <select id="anc-lng-dir"><option value="E" selected>E</option><option value="W">W</option></select>
+        </div>
+      </div>
+      <div class="anchor-inputs">
+        <div><label>Shackles</label><input type="number" id="anc-shackles" min="1" max="15" value="6"></div>
+        <div><label>LOA (m)</label><input type="number" id="anc-loa" min="20" max="450" value="280"></div>
+      </div>
+      <div class="anchor-btns">
+        <button id="btn-anc-ship" class="mini-btn">Drop at Ship</button>
+        <button id="btn-anc-pick" class="mini-btn">Pick on Chart</button>
+        <button id="btn-anc-set" class="mini-btn primary">Set DDM</button>
+        <button id="btn-anc-clear" class="mini-btn danger">Clear</button>
+      </div>
+      <div id="anchor-dist-info" style="font-size:11px; margin-top:6px; color:#8b949e;">Enter Deg/Min, Pick on Chart, or Drop at Ship.</div>
+    </div>
+
+    <div class="anchor-inputs" id="sim-controls">
+      <div><label>Sim Speed (kn)</label><input type="number" id="ctrl-spd" min="0" max="25" step="0.5" value="12.0"></div>
+      <div><label>Sim ROT (°/m)</label><input type="number" id="ctrl-rot" min="-30" max="30" step="1" value="0"></div>
+    </div>
+  </div>
+
+  <div id="ruler-banner" class="hidden" style="position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:rgba(18,24,33,0.95); border:1px solid #ff7b72; color:#e6edf3; padding:8px 14px; border-radius:20px; font-size:12px; z-index:1000; display:flex; align-items:center; gap:10px;">
+    <span id="ruler-text">Ruler Active: Tap first point (A).</span>
+    <button id="btn-ruler-clear" class="mini-btn danger" style="padding:2px 6px; font-size:10px;">Reset</button>
+  </div>
+
+  <script src="lib/leaflet.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/gps.js"></script>
+  <script src="js/anchor.js"></script>
+  <script src="js/ais.js"></script>
+  <script src="js/ruler.js"></script>
+  <script src="js/chart-overlay.js"></script>
+  <script src="js/route.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
