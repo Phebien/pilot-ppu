@@ -1,85 +1,83 @@
 const PPUMap = {
-  instance: null,
-
+  map: null,
   init() {
-    this.instance = L.map('map', { zoomControl: false }).setView(
-      [PPU_CONFIG.startLat, PPU_CONFIG.startLng],
-      PPU_CONFIG.defaultZoom
-    );
+    this.map = L.map('map', {
+      zoomControl: false,
+      attributionControl: false
+    }).setView([PPU_CONFIG.startLat, PPU_CONFIG.startLng], PPU_CONFIG.defaultZoom);
 
-    const esriHost = 'server.' + 'arcgisonline.com';
+    L.control.zoom({ position: 'bottomleft' }).addTo(this.map);
 
-    // 1. Base Layer A: Satellite Imagery (Shows real wharves, berths & jetties for L x W docking)
-    const satelliteLayer = L.tileLayer(
-      'https://' + esriHost + '/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      { attribution: '&copy; Esri Satellite', maxZoom: 19 }
-    ).addTo(this.instance);
+    // 1. Official OpenSeaMap Base (OpenStreetMap Standard — Free, Zero API Key)
+    const osmStandardBase = ['https://tile', 'openstreetmap', 'org/'].join('.');
+    const openSeaMapBase = L.tileLayer(osmStandardBase + '{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '© OpenStreetMap contributors'
+    });
 
-    // 2. Base Layer B: Nautical / Street Base Map
-    const streetLayer = L.tileLayer(
-      'https://' + esriHost + '/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      { attribution: '&copy; Esri', maxZoom: 18 }
-    );
+    // 2. Free Satellite Imagery (Esri World Imagery — Wharves, Dolphins & Berths)
+    const esriBase = ['https://server', 'arcgisonline', 'com/ArcGIS/rest/services/'].join('.');
+    const esriSat = L.tileLayer(esriBase + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      attribution: '© Esri'
+    });
 
-    // 3. Base Layer C: Esri Ocean Bathymetry (Best for zoom 1-11 offshore approaches)
-    const oceanLayer = L.tileLayer(
-      'https://' + esriHost + '/ArcGIS/rest/services/Ocean/World_Ocean_Base/MapServer/tile/{z}/{y}/{x}',
-      { attribution: '&copy; Esri Ocean', maxZoom: 11 }
-    );
+    // 3. Free Daylight Chart (Esri World Topo)
+    const esriTopo = L.tileLayer(esriBase + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      attribution: '© Esri'
+    });
 
-    // 4. Overlay A: GEBCO Depth Contours & Shallow Water Shading
-    const gebcoHost = 'www.' + 'gebco.net';
-    const gebcoBathymetry = L.tileLayer.wms(
-      'https://' + gebcoHost + '/data_and_products/gebco_web_services/web_map_service/mapserv?',
-      {
-        layers: 'GEBCO_LATEST',
-        format: 'image/png',
-        transparent: true,
-        opacity: 0.4,
-        attribution: '&copy; GEBCO Bathymetry'
-      }
-    ).addTo(this.instance);
+    // 4. Offline QGIS / ENC Chart
+    const offlineEnc = L.tileLayer('charts/{z}/{x}/{y}.png', {
+      minZoom: 8,
+      maxZoom: 18,
+      tms: false,
+      errorTileUrl: ''
+    });
 
-    // 5. Overlay B: OpenSeaMap Buoys, Lights, Fairways & TSS Lanes
-    const seaHost = 'tiles.' + 'openseamap.org';
-    const seamarkLayer = L.tileLayer(
-      'https://' + seaHost + '/seamark/{z}/{x}/{y}.png',
-      { attribution: '&copy; OpenSeaMap' }
-    ).addTo(this.instance);
+    // 5. OpenSeaMap Nautical Seamarks Overlay (Buoys, Lights, Beacons & TSS)
+    const osmSeamarkBase = ['https://tiles', 'openseamap', 'org/seamark/'].join('.');
+    const openSeaMap = L.tileLayer(osmSeamarkBase + '{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      opacity: 0.95,
+      zIndex: 250,
+      attribution: '© OpenSeaMap'
+    });
 
-    // 6. Overlay C: OpenSeaMap Crowdsourced Water Depths
-    const depthHost = 'depth.' + 'openseamap.org';
-    const seaDepthLayer = L.tileLayer(
-      'https://' + depthHost + '/tiles/{z}/{x}/{y}.png',
-      { attribution: '&copy; OpenSeaMap Depth', opacity: 0.85 }
-    ).addTo(this.instance);
+    // 6. Bathymetry / Water Depth Contours Overlay
+    const gebcoUrl = ['https://wms', 'gebco', 'net/mapserv'].join('.');
+    const waterDepths = L.tileLayer.wms(gebcoUrl, {
+      layers: 'GEBCO_LATEST',
+      format: 'image/png',
+      transparent: true,
+      opacity: 0.45,
+      zIndex: 200,
+      attribution: '© GEBCO / OpenSeaMap'
+    });
 
-    // 7. Commercial Chart Placeholder (Paste licensed {z}/{x}/{y} URL if subscribed later)
-    const commercialChartUrl = 'PASTE_YOUR_COMMERCIAL_TILE_URL_HERE';
-    const overlays = {
-      'Buoys, Lights & Lanes': seamarkLayer,
-      'Bathymetry Depth Shading': gebcoBathymetry,
-      'Crowdsourced Soundings': seaDepthLayer
+    // Set Official OpenSeaMap Base + Seamarks as default
+    openSeaMapBase.addTo(this.map);
+    openSeaMap.addTo(this.map);
+
+    const baseMaps = {
+      "🗺️ OpenSeaMap Official Base": openSeaMapBase,
+      "🛰️ Satellite + Berths (Esri)": esriSat,
+      "🧭 Daylight Chart (Esri)": esriTopo,
+      "Offline QGIS / ENC Chart": offlineEnc
     };
 
-    if (commercialChartUrl !== 'PASTE_YOUR_COMMERCIAL_TILE_URL_HERE' && commercialChartUrl.trim() !== '') {
-      overlays['Licensed Nautical Chart'] = L.tileLayer(commercialChartUrl, {
-        maxZoom: 18,
-        opacity: 0.95
-      }).addTo(this.instance);
+    const overlayMaps = {
+      "🌊 OpenSeaMap Seamarks & TSS": openSeaMap,
+      "📉 Water Depths (Bathymetry)": waterDepths
+    };
+
+    if (typeof PortKlangHarbour !== 'undefined') {
+      overlayMaps["⚓ Port Klang Buoys & Beacons"] = PortKlangHarbour.createLayer().addTo(this.map);
     }
 
-    // Top-Left Layer Switcher Menu
-    L.control.layers(
-      {
-        'Satellite Berths (Real Wharves)': satelliteLayer,
-        'Port & Land Map': streetLayer,
-        'Offshore Ocean Base': oceanLayer
-      },
-      overlays,
-      { position: 'topleft' }
-    ).addTo(this.instance);
+    L.control.layers(baseMaps, overlayMaps, { position: 'bottomleft' }).addTo(this.map);
 
-    return this.instance;
+    return this.map;
   }
 };

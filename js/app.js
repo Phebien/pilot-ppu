@@ -13,7 +13,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (el) el.addEventListener('click', handler);
   };
 
-    // Format Decimal Degrees into Marine DDM (e.g. 03°00.123'N)
+  // Format Decimal Degrees into Marine DDM (e.g. 03°00.123'N)
   const fmtDDM = (val, isLat) => {
     const dir = isLat ? (val >= 0 ? 'N' : 'S') : (val >= 0 ? 'E' : 'W');
     const abs = Math.abs(val);
@@ -23,30 +23,75 @@ document.addEventListener('DOMContentLoaded', () => {
     return `${padDeg}°${min}'${dir}`;
   };
 
-  // Update Cursor Position + True Bearing & Range from Own Ship on mouse move or tablet tap
-  const updateCursorHUD = (latlng) => {
-    const curPosEl = document.getElementById('hud-cur-pos');
-    const curBrgEl = document.getElementById('hud-cur-brg');
-    if (!curPosEl || !curBrgEl || !latlng) return;
+    // Touchpad & Touchscreen Friendly Crosshair: 1st tap places pin + Lat/Lng tag, 2nd tap clears it
+  let cursorMarker = null;
+  let lastCursorLatLng = null;
 
-    curPosEl.innerText = `${fmtDDM(latlng.lat, true)} ${fmtDDM(latlng.lng, false)}`;
-
+  const getBearingRange = (latlng) => {
     const shipPos = L.latLng(OwnShip.lat, OwnShip.lng);
     const distM = shipPos.distanceTo(latlng);
     const distNM = (distM / 1852).toFixed(2);
-
     const lat1 = (shipPos.lat * Math.PI) / 180;
     const lat2 = (latlng.lat * Math.PI) / 180;
     const dLng = ((latlng.lng - shipPos.lng) * Math.PI) / 180;
     const y = Math.sin(dLng) * Math.cos(lat2);
     const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
     const brg = (((Math.atan2(y, x) * 180) / Math.PI) + 360) % 360;
-
-    curBrgEl.innerText = `${brg.toFixed(1).padStart(5, '0')}° / ${distNM} NM (${Math.round(distM)}m)`;
+    return `${brg.toFixed(1).padStart(5, '0')}° / ${distNM} NM (${Math.round(distM)}m)`;
   };
 
-  map.on('mousemove', (e) => updateCursorHUD(e.latlng));
-  map.on('click', (e) => updateCursorHUD(e.latlng));
+  const buildCrosshairIcon = (latlng) => {
+    const posText = `${fmtDDM(latlng.lat, true)} ${fmtDDM(latlng.lng, false)}`;
+    const brgText = getBearingRange(latlng);
+    return L.divIcon({
+      className: '',
+      html: `
+        <div style="position:relative; width:24px; height:24px; pointer-events:none;">
+          <div style="width:24px; height:24px; display:flex; align-items:center; justify-content:center; color:#58a6ff; font-size:20px; font-weight:bold; text-shadow:0 0 4px #000;">⌖</div>
+          <div style="position:absolute; left:22px; top:-6px; background:rgba(13,17,23,0.92); border:1px solid #58a6ff; color:#e6edf3; padding:2px 6px; border-radius:4px; font-family:monospace; font-size:10px; line-height:1.25; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.65);">
+            <div style="color:#58a6ff; font-weight:700;">${posText}</div>
+            <div style="color:#8b949e; font-size:9px;">${brgText}</div>
+          </div>
+        </div>`,
+      iconSize: new L.Point(24, 24),
+      iconAnchor: new L.Point(12, 12)
+    });
+  };
+
+  const updateCursorHUD = (latlng) => {
+    const curPosEl = document.getElementById('hud-cur-pos');
+    const curBrgEl = document.getElementById('hud-cur-brg');
+    if (!curPosEl || !curBrgEl || !latlng) return;
+
+    lastCursorLatLng = latlng;
+    curPosEl.innerText = `${fmtDDM(latlng.lat, true)} ${fmtDDM(latlng.lng, false)}`;
+    curBrgEl.innerText = getBearingRange(latlng);
+
+    // Keep pinned label's bearing/range live as the ship moves
+    if (cursorMarker) {
+      cursorMarker.setIcon(buildCrosshairIcon(cursorMarker.getLatLng()));
+    }
+  };
+
+  // Mouse hover updates top-left HUD only when no pin is locked
+  map.on('mousemove', (e) => {
+    if (!cursorMarker) updateCursorHUD(e.latlng);
+  });
+
+  // Tap/Click #1 drops pin + on-map Lat/Lng tag; Tap/Click #2 anywhere removes it
+  map.on('click', (e) => {
+    if (cursorMarker) {
+      map.removeLayer(cursorMarker);
+      cursorMarker = null;
+      return;
+    }
+    cursorMarker = L.marker(e.latlng, {
+      icon: buildCrosshairIcon(e.latlng),
+      interactive: false
+    }).addTo(map);
+    updateCursorHUD(e.latlng);
+  });
+
 
   // Opens one tool drawer at a time; hides drawer completely if tapped again
   const toggleDrawerCard = (boxId, btnId) => {
@@ -77,7 +122,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (drawer) drawer.classList.toggle('hidden', !anyOpen);
   };
-
   // 1. Waypoint Route & Safe Corridor
   onClick('btn-route', () => toggleDrawerCard('route-box', 'btn-route'));
   onClick('btn-rt-add-coord', () => RoutePlanner.addWaypointFromInputs());
@@ -152,16 +196,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (typeof AnchorWatch !== 'undefined') AnchorWatch.check(OwnShip.lat, OwnShip.lng);
     if (typeof RoutePlanner !== 'undefined') RoutePlanner.checkShip(OwnShip.lat, OwnShip.lng);
     if (typeof EblVrm !== 'undefined') EblVrm.updateShipPosition(OwnShip.lat, OwnShip.lng);
+    if (typeof DockingHUD !== 'undefined') DockingHUD.update();
 
     document.getElementById('val-hdg').innerText = OwnShip.hdg.toFixed(1).padStart(5, '0');
     document.getElementById('val-cog').innerText = OwnShip.cog.toFixed(1).padStart(5, '0');
     document.getElementById('val-sog').innerText = OwnShip.sog.toFixed(1);
     document.getElementById('val-rot').innerText = (OwnShip.rot >= 0 ? '+' : '') + OwnShip.rot.toFixed(1);
-     const shipHudEl = document.getElementById('hud-ship-pos');
+    const shipHudEl = document.getElementById('hud-ship-pos');
+    if (lastCursorLatLng) updateCursorHUD(lastCursorLatLng, false);
     if (shipHudEl) shipHudEl.innerText = `${fmtDDM(OwnShip.lat, true)} ${fmtDDM(OwnShip.lng, false)}`;
   }, 1000);
 
-        
   // Simulator Inputs
   const spdInput = document.getElementById('ctrl-spd');
   if (spdInput) {
@@ -229,14 +274,17 @@ document.addEventListener('DOMContentLoaded', () => {
     ChartRuler.updateBanner('Ruler Active: Tap first point (A) on the chart.');
   });
 
-// Dedicated Bottom-Right EBL / VRM Controls
-onClick('btn-ev-toggle', () => EblVrm.toggleActive());
-onClick('btn-ev-ship', () => EblVrm.centerOnShip());
-onClick('btn-ev-offset', () => EblVrm.startOffsetPick());
-['ev-brg', 'ev-rng', 'ev-unit'].forEach(id => {
-  const el = document.getElementById(id);
-  if (el) el.addEventListener('input', () => EblVrm.updateFromInputs());
-});
+  // Dedicated Bottom-Right Docking & EBL / VRM Controls
+  onClick('btn-dock-toggle', () => {
+    if (typeof DockingHUD !== 'undefined') DockingHUD.toggle();
+  });
+  onClick('btn-ev-toggle', () => EblVrm.toggleActive());
+  onClick('btn-ev-ship', () => EblVrm.centerOnShip());
+  onClick('btn-ev-offset', () => EblVrm.startOffsetPick());
+  ['ev-brg', 'ev-rng', 'ev-unit'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', () => EblVrm.updateFromInputs());
+  });
 
   // Center on Own Ship
   onClick('btn-center', () => map.setView([OwnShip.lat, OwnShip.lng], 15));

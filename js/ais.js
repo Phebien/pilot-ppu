@@ -2,25 +2,55 @@ const AISTraffic = {
   mapRef: null,
   mode: 'sim',
   socket: null,
-  vessels: {}, // Keyed by MMSI
+  pollTimer: null,
+  vesselMetaCache: {},
+  vessels: {},
 
   simDefaults: [
-    { name: "MV KLANG EXPRESS", mmsi: "533120491", lat: 2.996, lng: 101.362, hdg: 235, spd: 13.5, lengthM: 294, beamM: 32 },
-    { name: "MT SELANGOR STAR", mmsi: "533008112", lat: 2.975, lng: 101.335, hdg: 50, spd: 9.8, lengthM: 183, beamM: 32 },
-    { name: "PILOT BOAT PK-04", mmsi: "533991004", lat: 2.988, lng: 101.352, hdg: 300, spd: 16.0, lengthM: 22, beamM: 6 }
+    { name: "MV KLANG EXPRESS", mmsi: "533120491", lat: 2.996, lng: 101.362, hdg: 235, spd: 13.5, lengthM: 294, beamM: 32, shipType: 70 },
+    { name: "MT SELANGOR STAR", mmsi: "533008112", lat: 2.975, lng: 101.335, hdg: 50, spd: 9.8, lengthM: 183, beamM: 32, shipType: 80 },
+    { name: "PILOT BOAT PK-04", mmsi: "533991004", lat: 2.988, lng: 101.352, hdg: 300, spd: 16.0, lengthM: 22, beamM: 6, shipType: 50 }
   ],
+
+  getShipStyle(code) {
+    const t = Number(code) || 0;
+    if (t >= 80 && t <= 89) return { color: '#f85149', label: 'Tanker' };
+    if (t >= 70 && t <= 79) return { color: '#3fb950', label: 'Cargo' };
+    if (t >= 60 && t <= 69) return { color: '#388bfd', label: 'Passenger / Ferry' };
+    if (t >= 40 && t <= 49) return { color: '#e3b341', label: 'High-Speed Craft' };
+    if (t === 30) return { color: '#db6d28', label: 'Fishing' };
+    if (t === 36 || t === 37) return { color: '#bc8cff', label: 'Pleasure / Sailing' };
+    if ((t >= 31 && t <= 35) || (t >= 50 && t <= 59)) return { color: '#56d4dd', label: 'Tug / Pilot / Special' };
+    return { color: '#8b949e', label: 'Other / Unknown' };
+  },
+
 
   init(map) {
     this.mapRef = map;
-    this.loadSimulator();
+    this.loadSimulator(false);
     map.on('zoomend', () => this.renderAll());
   },
 
-  loadSimulator() {
+  stopActiveStreams() {
+    if (this.socket) {
+      this.socket.close();
+      this.socket = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  },
+
+  loadSimulator(flyBack = true) {
+    this.stopActiveStreams();
     this.clearAll();
     this.mode = 'sim';
     this.simDefaults.forEach(t => this.upsertVessel({ ...t }));
     this.updateStatus('SIMULATOR', '#d29922', 'Targets active: 3 (Simulated)');
+    if (flyBack && this.mapRef && typeof PPU_CONFIG !== 'undefined') {
+      this.mapRef.setView([PPU_CONFIG.startLat, PPU_CONFIG.startLng], PPU_CONFIG.defaultZoom);
+    }
   },
 
   clearAll() {
@@ -34,24 +64,32 @@ const AISTraffic = {
 
   connect() {
     const selectedMode = document.getElementById('ais-mode').value;
-    if (this.socket) {
-      this.socket.close();
-      this.socket = null;
-    }
+    this.stopActiveStreams();
 
     if (selectedMode === 'sim') {
-      this.loadSimulator();
+      this.loadSimulator(true);
       return;
     }
 
     this.clearAll();
     this.mode = selectedMode;
 
+    if (selectedMode === 'digitraffic') {
+      this.updateStatus('CONNECTING...', '#58a6ff', 'Fetching live Baltic Sea AIS...');
+      if (this.mapRef) {
+        this.mapRef.setView([60.135, 24.955], 12);
+      }
+      this.fetchDigitraffic();
+      this.pollTimer = setInterval(() => this.fetchDigitraffic(), 15000);
+      return;
+    }
+
     if (selectedMode === 'wifi') {
-      const url = document.getElementById('ais-ws-url').value.trim();
+      const urlInput = document.getElementById('ais-manual-ip') || document.getElementById('ais-ws-url');
+      const url = urlInput ? urlInput.value.trim() : '';
       this.updateStatus('CONNECTING...', '#58a6ff', 'Connecting to Pilot Plug / Wi-Fi...');
       try {
-        this.socket = new WebSocket(url);
+        this.socket = new WebSocket(url.startsWith('ws') ? url : 'ws://' + url);
         this.socket.onopen = () => {
           this.updateStatus('PILOT PLUG LIVE', '#3fb950', 'Receiving NMEA over Wi-Fi');
         };
@@ -79,7 +117,6 @@ const AISTraffic = {
 
       this.socket.onopen = () => {
         this.updateStatus('INTERNET LIVE', '#3fb950', 'Streaming Strait of Malacca AIS');
-        // Subscribe to bounding box around Port Klang & Strait of Malacca
         const subMsg = {
           APIKey: apiKey,
           BoundingBoxes: [[[2.5, 100.8], [3.5, 101.8]]]
@@ -113,9 +150,7 @@ const AISTraffic = {
               beamM: beamM > 2 ? beamM : 20
             });
           }
-        } catch (err) {
-          // Ignore non-JSON frames
-        }
+        } catch (err) {}
       };
 
       this.socket.onerror = () => {
@@ -123,8 +158,64 @@ const AISTraffic = {
       };
     }
   },
+  async fetchDigitraffic() {
+    if (this.mode !== 'digitraffic') return;
+    const host = 'meri.' + 'digitraffic.fi';
+    try {
+      if (Object.keys(this.vesselMetaCache).length === 0) {
+        const metaRes = await fetch('https://' + host + '/api/ais/v1/vessels');
+        if (metaRes.ok) {
+          const metaList = await metaRes.json();
+          metaList.forEach(item => {
+            if (item.mmsi) {
+              const len = (item.referencePointA || 0) + (item.referencePointB || 0);
+              const wid = (item.referencePointC || 0) + (item.referencePointD || 0);
+              this.vesselMetaCache[String(item.mmsi)] = {
+                name: (item.name || '').trim(),
+                lengthM: len > 5 ? len : 110,
+                beamM: wid > 2 ? wid : 18,
+                shipType: item.shipType || 0
+              };
+            }
+          });
+        }
+      }
 
-  // Decode standard NMEA !AIVDM / !AIVDO sentences from Pilot Plug / Wi-Fi
+      const locRes = await fetch('https://' + host + '/api/ais/v1/locations?latitude=60.135&longitude=24.955&radius=40');
+      if (!locRes.ok) throw new Error('HTTP ' + locRes.status);
+      const geo = await locRes.json();
+
+      if (geo && Array.isArray(geo.features)) {
+        geo.features.forEach(f => {
+          const mmsi = String(f.mmsi);
+          const coords = f.geometry && f.geometry.coordinates;
+          const props = f.properties || {};
+          if (!coords || coords.length < 2) return;
+
+          const meta = this.vesselMetaCache[mmsi] || {};
+          const hdg = (props.heading && props.heading !== 511) ? props.heading : (props.cog || 0);
+
+          this.upsertVessel({
+            mmsi,
+            name: meta.name || ('MMSI ' + mmsi),
+            lat: coords[1],
+            lng: coords[0],
+            hdg,
+            spd: props.sog || 0,
+            lengthM: meta.lengthM || 110,
+            beamM: meta.beamM || 18,
+            shipType: meta.shipType || 0
+          });
+        });
+
+        const count = Object.keys(this.vessels).length;
+        this.updateStatus('LIVE TEST (FIN)', '#3fb950', `Live vessels: ${count} (Updates every 15s)`);
+      }
+    } catch (err) {
+      this.updateStatus('API ERROR', '#f85149', 'Digitraffic feed unreachable');
+    }
+  },
+
   parseNMEA(sentence) {
     if (!sentence.startsWith('!AIVDM') && !sentence.startsWith('!AIVDO')) return;
     const isOwnShip = sentence.startsWith('!AIVDO');
@@ -149,7 +240,6 @@ const AISTraffic = {
     const msgType = getUInt(0, 6);
     const mmsi = String(getUInt(8, 30));
 
-    // Class A Position Report (Types 1, 2, 3)
     if (msgType >= 1 && msgType <= 3 && bits.length >= 168) {
       const sog = getUInt(50, 10) / 10;
       const lng = getInt(61, 28) / 600000;
@@ -172,14 +262,14 @@ const AISTraffic = {
       }
     }
 
-    // Static & Voyage Data (Type 5: Name & L x W dimensions)
-    if (msgType === 5 && bits.length >= 424) {
+        if (msgType === 5 && bits.length >= 424) {
       const chars = '@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_ !"#$%&\'()*+,-./0123456789:;<=>?';
       let name = '';
       for (let i = 112; i < 232; i += 6) {
         const idx = getUInt(i, 6);
         if (idx > 0 && idx < chars.length) name += chars[idx];
       }
+      const shipType = getUInt(232, 8);
       const dimA = getUInt(240, 9);
       const dimB = getUInt(249, 9);
       const dimC = getUInt(258, 6);
@@ -194,17 +284,21 @@ const AISTraffic = {
         this.upsertVessel({
           mmsi,
           name: name.trim(),
+          shipType,
           lengthM: lengthM > 5 ? lengthM : 120,
           beamM: beamM > 2 ? beamM : 20
         });
+       }
       }
-    }
-  },
+    },
 
-  upsertVessel(data) {
+   upsertVessel(data) {
     const existing = this.vessels[data.mmsi];
     if (existing) {
       Object.assign(existing, data);
+      const style = this.getShipStyle(existing.shipType);
+      const poly = document.getElementById(`ais-poly-${existing.mmsi}`);
+      if (poly) poly.setAttribute('fill', style.color);
       this.updatePopup(existing);
       this.renderAll();
       return;
@@ -219,14 +313,17 @@ const AISTraffic = {
       spd: data.spd || 0,
       lengthM: data.lengthM || 150,
       beamM: data.beamM || 24,
+      shipType: data.shipType || 0,
       marker: null,
       hullPolygon: null
     };
 
+    const style = this.getShipStyle(vessel.shipType);
+
     const icon = L.divIcon({
       className: '',
       html: `<svg id="ais-svg-${vessel.mmsi}" width="24" height="24" viewBox="0 0 24 24" style="transform: rotate(${vessel.hdg}deg);">
-               <polygon points="12,2 20,20 12,16 4,20" fill="#3fb950" stroke="#0d1117" stroke-width="1.5"/>
+               <polygon id="ais-poly-${vessel.mmsi}" points="12,2 20,20 12,16 4,20" fill="${style.color}" stroke="#0d1117" stroke-width="1.5"/>
              </svg>`,
       iconSize: new L.Point(24, 24),
       iconAnchor: new L.Point(12, 12)
@@ -236,7 +333,7 @@ const AISTraffic = {
     vessel.hullPolygon = L.polygon([], {
       color: '#0d1117',
       weight: 1.5,
-      fillColor: '#3fb950',
+      fillColor: style.color,
       fillOpacity: 0.85
     }).addTo(this.mapRef);
 
@@ -247,8 +344,10 @@ const AISTraffic = {
   },
 
   updatePopup(v) {
+    const style = this.getShipStyle(v.shipType);
     const html = `
       <strong>${v.name}</strong><br>
+      Type: <span style="color:${style.color}; font-weight:bold;">${style.label}</span><br>
       MMSI: ${v.mmsi}<br>
       Dim (L × W): ${v.lengthM}m × ${v.beamM}m<br>
       HDG: ${Math.round(v.hdg)}° | SOG: ${Number(v.spd).toFixed(1)} kn
@@ -275,11 +374,12 @@ const AISTraffic = {
 
     Object.values(this.vessels).forEach(t => {
       if (!t.lat || !t.lng) return;
+      const style = this.getShipStyle(t.shipType);
       if (zoom >= 15) {
         t.marker.setOpacity(0);
         const hullCoords = OwnShip.computeHullCoords(t.lat, t.lng, t.hdg, t.lengthM, t.beamM);
         t.hullPolygon.setLatLngs(hullCoords);
-        t.hullPolygon.setStyle({ opacity: 1, fillOpacity: 0.85 });
+        t.hullPolygon.setStyle({ opacity: 1, fillColor: style.color, fillOpacity: 0.85 });
       } else {
         t.marker.setLatLng([t.lat, t.lng]);
         t.marker.setOpacity(1);

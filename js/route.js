@@ -3,12 +3,16 @@ const RoutePlanner = {
   drawingMode: false,
   waypoints: [],
   wpMarkers: [],
+  legLabels: [],
   centerLine: null,
   portLine: null,
   stbdLine: null,
   corridorPoly: null,
   portMarginM: 100,
   stbdMarginM: 100,
+
+  STORAGE_ACTIVE_KEY: 'pilot_ppu_route',
+  STORAGE_LIBRARY_KEY: 'pilot_ppu_saved_routes',
 
   init(map) {
     this.mapRef = map;
@@ -18,7 +22,19 @@ const RoutePlanner = {
       this.addWaypoint(e.latlng.lat, e.latlng.lng);
     });
 
+    ['rt-port-m', 'rt-stbd-m'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('change', () => {
+          this.redraw();
+          this.saveRoute();
+        });
+      }
+    });
+
+    this.injectSavedRoutesUI();
     this.loadSavedRoute();
+    this.renderSavedRoutesList();
   },
 
   toggleDrawing() {
@@ -58,28 +74,54 @@ const RoutePlanner = {
     document.getElementById('rt-lng-min').value = '';
   },
 
+  createWpIcon(index) {
+    return L.divIcon({
+      className: '',
+      html: `<div title="Drag to move • Right-click to delete W${index + 1}" style="width:24px; height:24px; border-radius:50%; background:#d29922; color:#0d1117; font-weight:800; font-size:10px; display:flex; align-items:center; justify-content:center; border:2px solid #ffffff; box-shadow:0 2px 6px rgba(0,0,0,0.85); cursor:move;">W${index + 1}</div>`,
+      iconSize: new L.Point(24, 24),
+      iconAnchor: new L.Point(12, 12)
+    });
+  },
+
   addWaypoint(lat, lng, skipSave = false) {
     const latlng = L.latLng(lat, lng);
     const idx = this.waypoints.length;
     this.waypoints.push(latlng);
 
-    const icon = L.divIcon({
-      className: '',
-      html: `<div style="width:22px; height:22px; border-radius:50%; background:#d29922; color:#0d1117; font-weight:bold; font-size:10px; display:flex; align-items:center; justify-content:center; border:2px solid #ffffff; box-shadow:0 2px 5px rgba(0,0,0,0.8); cursor:move;">W${idx + 1}</div>`,
-      iconSize: new L.Point(22, 22),
-      iconAnchor: new L.Point(11, 11)
+    const marker = L.marker(latlng, {
+      icon: this.createWpIcon(idx),
+      draggable: true
+    }).addTo(this.mapRef);
+
+    marker.on('drag', (e) => {
+      const currentIdx = this.wpMarkers.indexOf(marker);
+      if (currentIdx !== -1) {
+        this.waypoints[currentIdx] = e.target.getLatLng();
+        this.redraw();
+      }
     });
 
-    const marker = L.marker(latlng, { icon, draggable: true }).addTo(this.mapRef);
-    marker.on('drag', (e) => {
-      this.waypoints[idx] = e.target.getLatLng();
-      this.redraw();
-    });
     marker.on('dragend', () => this.saveRoute());
+
+    marker.on('contextmenu', (e) => {
+      L.DomEvent.stopPropagation(e);
+      const currentIdx = this.wpMarkers.indexOf(marker);
+      if (currentIdx !== -1) this.deleteWaypoint(currentIdx);
+    });
 
     this.wpMarkers.push(marker);
     this.redraw();
     if (!skipSave) this.saveRoute();
+  },
+
+  deleteWaypoint(index) {
+    if (index < 0 || index >= this.waypoints.length) return;
+    this.mapRef.removeLayer(this.wpMarkers[index]);
+    this.wpMarkers.splice(index, 1);
+    this.waypoints.splice(index, 1);
+    this.wpMarkers.forEach((m, i) => m.setIcon(this.createWpIcon(i)));
+    this.redraw();
+    this.saveRoute();
   },
 
   offsetPoint(latlng, bearingDeg, offsetMeters) {
@@ -98,6 +140,10 @@ const RoutePlanner = {
     return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
   },
 
+  formatCourse(deg) {
+    return deg.toFixed(1).padStart(5, '0') + '°';
+  },
+
   redraw() {
     this.clearPolylines();
     this.portMarginM = parseFloat(document.getElementById('rt-port-m')?.value) || 100;
@@ -110,7 +156,7 @@ const RoutePlanner = {
 
     this.centerLine = L.polyline(this.waypoints, {
       color: '#d29922',
-      weight: 2.5,
+      weight: 3,
       dashArray: '8, 6'
     }).addTo(this.mapRef);
 
@@ -145,6 +191,40 @@ const RoutePlanner = {
       fillOpacity: 0.12,
       interactive: false
     }).addTo(this.mapRef);
+
+    for (let i = 0; i < this.waypoints.length - 1; i++) {
+      const p1 = this.waypoints[i];
+      const p2 = this.waypoints[i + 1];
+      const brg = this.getBearing(p1, p2);
+      const distNM = (p1.distanceTo(p2) / 1852).toFixed(2);
+      const midLat = (p1.lat + p2.lat) / 2;
+      const midLng = (p1.lng + p2.lng) / 2;
+
+      let rot = brg - 90;
+      let arrow = '➔';
+      if (rot > 90) {
+        rot -= 180;
+        arrow = '⬅';
+      } else if (rot < -90) {
+        rot += 180;
+        arrow = '⬅';
+      }
+
+      const labelIcon = L.divIcon({
+        className: '',
+        html: `<div style="transform:translate(-50%,-50%) rotate(${rot.toFixed(1)}deg) translateY(-22px); color:#ffd700; text-shadow:-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 2px 4px rgba(0,0,0,0.95); font-family:Consolas,monospace,sans-serif; font-size:12px; font-weight:800; white-space:nowrap; pointer-events:none; letter-spacing:0.4px;">${arrow} ${this.formatCourse(brg)} (${distNM} NM)</div>`,
+        iconSize: new L.Point(0, 0),
+        iconAnchor: new L.Point(0, 0)
+      });
+
+      const lblMarker = L.marker([midLat, midLng], {
+        icon: labelIcon,
+        interactive: false,
+        zIndexOffset: 500
+      }).addTo(this.mapRef);
+
+      this.legLabels.push(lblMarker);
+    }
 
     this.updateLegList();
   },
@@ -184,24 +264,25 @@ const RoutePlanner = {
 
     const nextWp = this.waypoints[activeLegIdx + 1];
     const dtgNM = (shipPos.distanceTo(nextWp) / 1852).toFixed(2);
-    const brgToWp = Math.round(this.getBearing(shipPos, nextWp));
+    const brgToWp = this.formatCourse(this.getBearing(shipPos, nextWp));
     const side = signedXte < 0 ? 'PORT' : 'STBD';
     const absM = Math.round(minAbsXte);
     const limitM = signedXte < 0 ? this.portMarginM : this.stbdMarginM;
 
     if (absM > limitM) {
       infoEl.style.color = '#f85149';
-      infoEl.innerText = `OUTSIDE MARGIN! XTE: ${absM}m ${side} (Max ${limitM}m) | WP${activeLegIdx + 2}: ${dtgNM} NM (${brgToWp}°)`;
+      infoEl.innerText = `OUTSIDE MARGIN! XTE: ${absM}m ${side} (Max ${limitM}m) | WP${activeLegIdx + 2}: ${dtgNM} NM (${brgToWp})`;
     } else {
       infoEl.style.color = '#3fb950';
-      infoEl.innerText = `IN SAFE ZONE | XTE: ${absM}m ${side} | WP${activeLegIdx + 2}: ${dtgNM} NM (${brgToWp}°)`;
+      infoEl.innerText = `IN SAFE ZONE | XTE: ${absM}m ${side} | WP${activeLegIdx + 2}: ${dtgNM} NM (${brgToWp})`;
     }
   },
 
   updateLegList() {
     const listEl = document.getElementById('rt-legs');
     if (!listEl) return;
-    if (this.waypoints.length < 2) {
+
+    if (this.waypoints.length === 0) {
       listEl.innerHTML = '';
       return;
     }
@@ -209,9 +290,16 @@ const RoutePlanner = {
     let html = '';
     for (let i = 0; i < this.waypoints.length - 1; i++) {
       const distNM = (this.waypoints[i].distanceTo(this.waypoints[i + 1]) / 1852).toFixed(2);
-      const brg = Math.round(this.getBearing(this.waypoints[i], this.waypoints[i + 1]));
-      html += `<div style="font-size:10px; color:#c9d1d9; margin-top:2px;">Leg ${i + 1} (W${i + 1}→W${i + 2}): ${brg}° / ${distNM} NM</div>`;
+      const brg = this.formatCourse(this.getBearing(this.waypoints[i], this.waypoints[i + 1]));
+      html += `<div style="font-size:11px; color:#ffd700; font-weight:600; margin-top:2px;">Leg ${i + 1} (W${i + 1}→W${i + 2}): CTS ${brg} / ${distNM} NM</div>`;
     }
+
+    html += '<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:5px;">';
+    this.waypoints.forEach((_, idx) => {
+      html += `<span style="background:#21262d; border:1px solid #30363d; color:#c9d1d9; font-size:10px; padding:1px 5px; border-radius:4px; display:inline-flex; align-items:center; gap:4px;">W${idx + 1}<button type="button" onclick="RoutePlanner.deleteWaypoint(${idx})" title="Delete W${idx + 1}" style="background:none; border:none; color:#f85149; font-weight:bold; cursor:pointer; padding:0; font-size:11px; line-height:1;">×</button></span>`;
+    });
+    html += '</div>';
+
     listEl.innerHTML = html;
   },
 
@@ -220,9 +308,11 @@ const RoutePlanner = {
     if (this.portLine) { this.mapRef.removeLayer(this.portLine); this.portLine = null; }
     if (this.stbdLine) { this.mapRef.removeLayer(this.stbdLine); this.stbdLine = null; }
     if (this.corridorPoly) { this.mapRef.removeLayer(this.corridorPoly); this.corridorPoly = null; }
+    this.legLabels.forEach(lbl => this.mapRef.removeLayer(lbl));
+    this.legLabels = [];
   },
 
-    reverseRoute() {
+  reverseRoute() {
     if (this.waypoints.length < 2) return;
     const reversedCoords = [...this.waypoints].reverse().map(w => ({ lat: w.lat, lng: w.lng }));
     this.clearPolylines();
@@ -240,7 +330,7 @@ const RoutePlanner = {
     this.wpMarkers = [];
     this.waypoints = [];
     this.updateLegList();
-    localStorage.removeItem('pilot_ppu_route');
+    localStorage.removeItem(this.STORAGE_ACTIVE_KEY);
   },
 
   saveRoute() {
@@ -249,17 +339,118 @@ const RoutePlanner = {
       stbdM: this.stbdMarginM,
       wps: this.waypoints.map(w => ({ lat: w.lat, lng: w.lng }))
     };
-    localStorage.setItem('pilot_ppu_route', JSON.stringify(data));
+    localStorage.setItem(this.STORAGE_ACTIVE_KEY, JSON.stringify(data));
   },
 
   loadSavedRoute() {
     try {
-      const raw = localStorage.getItem('pilot_ppu_route');
+      const raw = localStorage.getItem(this.STORAGE_ACTIVE_KEY);
       if (!raw) return;
-      const data = JSON.parse(raw);
-      if (document.getElementById('rt-port-m')) document.getElementById('rt-port-m').value = data.portM || 100;
-      if (document.getElementById('rt-stbd-m')) document.getElementById('rt-stbd-m').value = data.stbdM || 100;
-      (data.wps || []).forEach(w => this.addWaypoint(w.lat, w.lng, true));
+      this.applyRouteData(JSON.parse(raw), false);
     } catch (e) {}
+  },
+
+  applyRouteData(data, zoomToRoute = true) {
+    if (this.drawingMode) this.toggleDrawing();
+    this.clearPolylines();
+    this.wpMarkers.forEach(m => this.mapRef.removeLayer(m));
+    this.wpMarkers = [];
+    this.waypoints = [];
+
+    if (document.getElementById('rt-port-m')) document.getElementById('rt-port-m').value = data.portM || 100;
+    if (document.getElementById('rt-stbd-m')) document.getElementById('rt-stbd-m').value = data.stbdM || 100;
+
+    (data.wps || []).forEach(w => this.addWaypoint(w.lat, w.lng, true));
+    this.saveRoute();
+
+    if (zoomToRoute && this.waypoints.length > 0) {
+      const bounds = L.latLngBounds(this.waypoints);
+      this.mapRef.fitBounds(bounds, { padding: new L.Point(40, 40), maxZoom: 15 });
+    }
+  },
+
+  getSavedLibrary() {
+    try {
+      return JSON.parse(localStorage.getItem(this.STORAGE_LIBRARY_KEY) || '[]');
+    } catch (e) {
+      return [];
+    }
+  },
+
+  saveNamedRoute() {
+    if (this.waypoints.length < 2) {
+      alert('Plot at least 2 waypoints before saving a route.');
+      return;
+    }
+    const nameInput = document.getElementById('rt-save-name');
+    const name = (nameInput?.value || '').trim() || `Route ${this.getSavedLibrary().length + 1}`;
+
+    const library = this.getSavedLibrary();
+    const newEntry = {
+      id: Date.now().toString(),
+      name,
+      portM: this.portMarginM,
+      stbdM: this.stbdMarginM,
+      wps: this.waypoints.map(w => ({ lat: w.lat, lng: w.lng }))
+    };
+
+    const existingIdx = library.findIndex(r => r.name.toLowerCase() === name.toLowerCase());
+    if (existingIdx !== -1) {
+      library[existingIdx] = newEntry;
+    } else {
+      library.unshift(newEntry);
+    }
+
+    localStorage.setItem(this.STORAGE_LIBRARY_KEY, JSON.stringify(library));
+    if (nameInput) nameInput.value = '';
+    this.renderSavedRoutesList();
+  },
+
+  loadNamedRoute(id) {
+    const found = this.getSavedLibrary().find(r => r.id === id);
+    if (found) this.applyRouteData(found, true);
+  },
+
+  deleteNamedRoute(id) {
+    const library = this.getSavedLibrary().filter(r => r.id !== id);
+    localStorage.setItem(this.STORAGE_LIBRARY_KEY, JSON.stringify(library));
+    this.renderSavedRoutesList();
+  },
+
+  injectSavedRoutesUI() {
+    const legsEl = document.getElementById('rt-legs');
+    if (!legsEl || document.getElementById('rt-saved-box')) return;
+
+    const box = document.createElement('div');
+    box.id = 'rt-saved-box';
+    box.style.cssText = 'margin-top:8px; border-top:1px solid #30363d; padding-top:6px;';
+    box.innerHTML = `
+      <div style="display:flex; gap:4px; align-items:center;">
+        <input id="rt-save-name" type="text" placeholder="Route name (e.g. N. Channel)" style="flex:1; background:#0d1117; color:#c9d1d9; border:1px solid #30363d; border-radius:4px; padding:3px 6px; font-size:11px;" />
+        <button type="button" onclick="RoutePlanner.saveNamedRoute()" style="background:#238636; color:#ffffff; border:none; border-radius:4px; padding:3px 8px; font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap;">Save Route</button>
+      </div>
+      <div id="rt-saved-list" style="margin-top:5px; max-height:110px; overflow-y:auto;"></div>
+    `;
+    legsEl.insertAdjacentElement('afterend', box);
+  },
+
+  renderSavedRoutesList() {
+    const listEl = document.getElementById('rt-saved-list');
+    if (!listEl) return;
+
+    const library = this.getSavedLibrary();
+    if (library.length === 0) {
+      listEl.innerHTML = '<div style="font-size:10px; color:#8b949e;">No saved routes yet.</div>';
+      return;
+    }
+
+    listEl.innerHTML = library.map(rt => `
+      <div style="display:flex; align-items:center; justify-content:space-between; background:#161b22; border:1px solid #30363d; border-radius:4px; padding:3px 6px; margin-top:3px; gap:4px;">
+        <button type="button" onclick="RoutePlanner.loadNamedRoute('${rt.id}')" style="flex:1; text-align:left; background:none; border:none; color:#58a6ff; font-size:11px; font-weight:600; cursor:pointer; padding:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Load ${rt.name}">
+          ${rt.name} <span style="color:#8b949e; font-weight:normal;">(${rt.wps.length} WPs)</span>
+        </button>
+        <button type="button" onclick="RoutePlanner.deleteNamedRoute('${rt.id}')" style="background:none; border:none; color:#f85149; font-size:11px; font-weight:bold; cursor:pointer; padding:0 3px;" title="Delete saved route">🗑️</button>
+      </div>
+    `).join('');
   }
 };
