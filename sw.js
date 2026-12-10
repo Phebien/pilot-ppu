@@ -1,10 +1,11 @@
-const APP_CACHE = 'pilot-ppu-app-v1';
-const TILE_CACHE = 'pilot-ppu-charts-v1';
+const APP_CACHE = 'pilot-ppu-app-v2';
+const TILE_CACHE = 'pilot-ppu-charts-v2';
 
 // Core app files to cache for instant offline startup
 const CORE_FILES = [
   './',
   './index.html',
+  './manifest.json',
   './css/style.css',
   './lib/leaflet.css',
   './lib/leaflet.js',
@@ -14,13 +15,22 @@ const CORE_FILES = [
   './js/anchor.js',
   './js/ais.js',
   './js/ruler.js',
+  './js/route.js',
+  './js/docking.js',
+  './js/chart-overlay.js',
+  './js/harbour-layers.js',
+  './js/ebl-vrm.js',
   './js/app.js'
 ];
 
-// 1. Install & Cache Core App Files
+// 1. Install & Cache Core App Files (resilient per-file caching so 1 missing optional file never blocks install)
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(APP_CACHE).then((cache) => cache.addAll(CORE_FILES))
+    caches.open(APP_CACHE).then((cache) =>
+      Promise.allSettled(
+        CORE_FILES.map((file) => cache.add(file).catch(() => null))
+      )
+    )
   );
   self.skipWaiting();
 });
@@ -41,14 +51,22 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// 3. Cache-First Strategy for Map Tiles + Network-Fallback for App Files
+// 3. Cache-First Strategy for Map Tiles + Network-First for App Files
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
+
+  // Never intercept live WebSocket or ntfy.sh requests
+  if (url.includes('ntfy.sh') || event.request.method !== 'GET') {
+    return;
+  }
+
   const isMapTile =
-    url.includes('arcgisonline.com') || url.includes('openseamap.org');
+    url.includes('arcgisonline.com') ||
+    url.includes('openseamap.org') ||
+    url.includes('openstreetmap.org') ||
+    url.includes('gebco.net');
 
   if (isMapTile) {
-    // Serve cached chart tile immediately if saved; otherwise download & save it
     event.respondWith(
       caches.open(TILE_CACHE).then((cache) =>
         cache.match(event.request).then((cachedResponse) => {
@@ -72,8 +90,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     fetch(event.request)
       .then((networkResponse) => {
-        const clone = networkResponse.clone();
-        caches.open(APP_CACHE).then((cache) => cache.put(event.request, clone));
+        if (networkResponse && networkResponse.status === 200) {
+          const clone = networkResponse.clone();
+          caches.open(APP_CACHE).then((cache) => cache.put(event.request, clone));
+        }
         return networkResponse;
       })
       .catch(() => caches.match(event.request))

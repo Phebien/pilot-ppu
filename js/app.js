@@ -165,10 +165,14 @@ document.addEventListener('DOMContentLoaded', () => {
   onClick('btn-ship-dim', () => toggleDrawerCard('ship-dim-box', 'btn-ship-dim'));
   onClick('btn-pred-toggle', () => OwnShip.togglePrediction());
 
-  const vecInput = document.getElementById('vec-mins');
+    const vecInput = document.getElementById('vec-mins');
   if (vecInput) {
-    vecInput.addEventListener('input', () => OwnShip.renderGraphics());
+    vecInput.addEventListener('input', () => {
+      OwnShip.renderGraphics();
+      if (typeof AISTraffic !== 'undefined') AISTraffic.renderAll();
+    });
   }
+
 
   onClick('btn-ship-apply', () => {
     const loa = parseFloat(document.getElementById('ship-loa').value) || 280;

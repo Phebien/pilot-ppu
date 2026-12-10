@@ -78,12 +78,12 @@ const PortKlangHarbour = {
       { no: 27, name: 'Sungai Klang No 4',       lat: this.dms(3, 0, 30.3),  lng: this.dms(101, 23, 19.4), light: 'Fl(4).R.20s', depth: '1.1m',  type: 'r',   desc: 'Port',                   chart: 'MAL5307' },
       { no: 28, name: 'Hai Hong Wreck',          lat: this.dms(2, 58, 42),   lng: this.dms(101, 23, 16),   light: 'Unlit',       depth: '6.4m',  type: 'iso', desc: 'Isolated (BRB.HS)',      chart: 'MAL5307' },
       { no: 29, name: 'South Fairway',           lat: this.dms(2, 48.999),   lng: this.dms(101, 14.800),   light: 'L.Fl.10s',    depth: '22m',   type: 'rw',  desc: 'Fairway',                chart: 'MAL5300' },
-      { no: 30, name: 'Pintu Gedong',            lat: this.dms(2, 51.455),   lng: this.dms(101, 15.585),   light: 'Fl.G.3s',     depth: '14.6m', type: 'g',   desc: 'Starboard',              chart: 'MAL5300' },
-      { no: 31, name: 'Terusan',                 lat: this.dms(2, 51, 29),   lng: this.dms(101, 15, 21),   light: 'Fl.R.10s',    depth: '12.3m', type: 'r',   desc: 'Port',                   chart: 'MAL5300' },
-      { no: 32, name: 'Selat',                   lat: this.dms(2, 52.608),   lng: this.dms(101, 15.707),   light: 'Fl.G.5s',     depth: '10m',   type: 'g',   desc: 'Starboard',              chart: 'MAL5300' },
-      { no: 33, name: 'Tengah',                  lat: this.dms(2, 52, 40),   lng: this.dms(101, 15, 36),   light: 'Fl(2).R.10s', depth: '10.9m', type: 'r',   desc: 'Port',                   chart: 'MAL5300' },
+      { no: 30, name: 'Pintu Gedong',            lat: this.dms(2, 51, 26.04),   lng: this.dms(101, 15, 28.73),   light: 'Fl.G.3s',     depth: '14.6m', type: 'g',   desc: 'Starboard',              chart: 'MAL5300' },
+      { no: 31, name: 'Terusan',                 lat: this.dms(2, 51, 29.74),   lng: this.dms(101, 15, 12.05),   light: 'Fl.R.10s',    depth: '12.3m', type: 'r',   desc: 'Port',                   chart: 'MAL5300' },
+      { no: 32, name: 'Selat',                   lat: this.dms(2, 52, 35.8),   lng: this.dms(101, 15, 42.6),   light: 'Fl.G.5s',     depth: '10m',   type: 'g',   desc: 'Starboard',              chart: 'MAL5300' },
+      { no: 33, name: 'Tengah',                  lat: this.dms(2, 52, 24),   lng: this.dms(101, 15, 21.6),   light: 'Fl(2).R.10s', depth: '10.9m', type: 'r',   desc: 'Port',                   chart: 'MAL5300' },
       { no: 34, name: 'Buas-buas',               lat: this.dms(2, 53, 48),   lng: this.dms(101, 16, 0),    light: 'Q.G',         depth: '10.8m', type: 'g',   desc: 'Starboard',              chart: 'MAL5300' },
-      { no: 35, name: 'Tenteram',                lat: this.dms(2, 53, 50),   lng: this.dms(101, 15, 48),   light: 'Fl(3).R.10s', depth: '7.1m',  type: 'r',   desc: 'Port',                   chart: 'MAL5300' },
+      { no: 35, name: 'Tenteram',                lat: this.dms(2, 53, 49.39),   lng: this.dms(101, 15, 37.23),   light: 'Fl(3).R.10s', depth: '7.1m',  type: 'r',   desc: 'Port',                   chart: 'MAL5300' },
       { no: 38, name: 'Kuala Langat 1G',         lat: this.dms(2, 48.000),   lng: this.dms(101, 21.030),   light: 'Fl(3).G.10s', depth: '2m',    type: 'g',   desc: 'Starboard',              chart: 'MAL532' },
       { no: 39, name: 'Kwang Sin Wreck',         lat: this.dms(2, 47, 12),   lng: this.dms(101, 22, 0),    light: 'Fl(2).W.10s', depth: '18m',   type: 'iso', desc: 'Isolated',               chart: 'MAL532' }
     ];
