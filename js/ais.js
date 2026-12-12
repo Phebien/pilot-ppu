@@ -2,14 +2,17 @@ const AISTraffic = {
   mapRef: null,
   mode: 'office',
   socket: null,
+  eventSource: null,
+  pollTimer: null,
   reconnectTimer: null,
   staleTimer: null,
   manualDisconnect: false,
+  lastBatchTs: 0,
   vesselMetaCache: {},
   nmeaFragments: {},
   vessels: {},
 
-  STORAGE_TOPIC_KEY: 'pilot_ppu_ntfy_topic',
+  STORAGE_FB_KEY: 'pilot_ppu_firebase_url',
   STORAGE_WIFI_KEY: 'pilot_ppu_wifi_ws',
 
   getShipStyle(code) {
@@ -29,25 +32,25 @@ const AISTraffic = {
     map.on('zoomend', () => this.renderAll());
 
     const modeSelect = document.getElementById('ais-mode');
-    const topicInput = document.getElementById('ais-ntfy-topic');
+    const fbInput = document.getElementById('ais-fb-url');
     const wifiInput = document.getElementById('ais-manual-ip');
 
     if (modeSelect) {
       modeSelect.addEventListener('change', () => this.syncModeFields());
     }
 
-    const savedTopic = localStorage.getItem(this.STORAGE_TOPIC_KEY) || '';
+    const savedFb = localStorage.getItem(this.STORAGE_FB_KEY) || '';
     const savedWifi = localStorage.getItem(this.STORAGE_WIFI_KEY) || '';
-    if (topicInput && savedTopic) topicInput.value = savedTopic;
+    if (fbInput && savedFb) fbInput.value = savedFb;
     if (wifiInput && savedWifi) wifiInput.value = savedWifi;
 
     this.syncModeFields();
     this.staleTimer = setInterval(() => this.pruneStaleVessels(), 30000);
 
-    if (savedTopic) {
+    if (savedFb) {
       this.connect();
     } else {
-      this.updateStatus('READY', '#8b949e', 'Enter secret ntfy.sh topic & tap Connect');
+      this.updateStatus('READY', '#8b949e', 'Enter Firebase URL & tap Connect');
     }
   },
 
@@ -68,6 +71,17 @@ const AISTraffic = {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.eventSource) {
+      this.eventSource.onopen = null;
+      this.eventSource.onmessage = null;
+      this.eventSource.onerror = null;
+      this.eventSource.close();
+      this.eventSource = null;
+    }
     if (this.socket) {
       this.socket.onopen = null;
       this.socket.onmessage = null;
@@ -78,15 +92,30 @@ const AISTraffic = {
     }
   },
 
-   clearAll() {
+  clearAll() {
     Object.values(this.vessels).forEach(v => {
       this.removeVesselLayers(v);
     });
     this.vessels = {};
     this.nmeaFragments = {};
+    this.lastBatchTs = 0;
     this.updateInfo();
   },
 
+  processFirebasePayload(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    // Firebase SSE wraps updates inside { path: "/", data: { ts, lines } }
+    const batch = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+    if (!batch || !Array.isArray(batch.lines)) return;
+
+    if (batch.ts && batch.ts === this.lastBatchTs) return;
+    if (batch.ts) this.lastBatchTs = batch.ts;
+
+    batch.lines.forEach(line => {
+      const clean = String(line).trim();
+      if (clean) this.parseNMEA(clean);
+    });
+  },
 
   connect(isReconnect = false) {
     const modeSelect = document.getElementById('ais-mode');
@@ -100,57 +129,48 @@ const AISTraffic = {
       this.clearAll();
     }
 
-    if (selectedMode === 'office') {
-      const topicInput = document.getElementById('ais-ntfy-topic');
-      const topic = topicInput ? topicInput.value.trim() : '';
-      if (!topic) {
-        this.updateStatus('NO TOPIC', '#f85149', 'Paste your secret ntfy.sh topic first');
+        if (selectedMode === 'office') {
+      const fbInput = document.getElementById('ais-fb-url');
+      let baseUrl = fbInput ? fbInput.value.trim() : '';
+      if (!baseUrl) {
+        this.updateStatus('NO URL', '#f85149', 'Paste your Firebase Realtime DB URL first');
         return;
       }
 
-      localStorage.setItem(this.STORAGE_TOPIC_KEY, topic);
-      this.updateStatus(isReconnect ? 'RECONNECTING...' : 'CONNECTING...', '#58a6ff', 'Connecting to Office AIS stream...');
+      if (!baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
+        baseUrl = 'https://' + baseUrl;
+      }
+      baseUrl = baseUrl.replace(/\/+$/, '');
+      localStorage.setItem(this.STORAGE_FB_KEY, baseUrl);
 
-      const wsHost = ['wss://ntfy', 'sh/'].join('.');
-      const wsUrl = `${wsHost}${encodeURIComponent(topic)}/ws`;
+      const streamUrl = baseUrl.endsWith('/ais_live.json') ? baseUrl : `${baseUrl}/ais_live.json`;
+      this.updateStatus(isReconnect ? 'RECONNECTING...' : 'CONNECTING...', '#58a6ff', 'Streaming Office Firebase AIS...');
 
       try {
-        const ws = new WebSocket(wsUrl);
-        this.socket = ws;
+        const es = new EventSource(streamUrl);
+        this.eventSource = es;
 
-        ws.onopen = () => {
-          if (this.socket !== ws) return;
+        es.onopen = () => {
+          if (this.eventSource !== es) return;
           const count = Object.keys(this.vessels).length;
-          this.updateStatus('OFFICE LIVE', '#3fb950', `Connected • Targets tracked: ${count}`);
+          this.updateStatus('OFFICE LIVE', '#3fb950', `Firebase Live • Targets tracked: ${count}`);
         };
 
-        ws.onmessage = (event) => {
-          if (this.socket !== ws) return;
+        const handleSsePacket = (event) => {
+          if (this.eventSource !== es || !event.data || event.data === 'null') return;
           try {
-            const packet = JSON.parse(event.data);
-            if (packet.event === 'message' && packet.message) {
-              const lines = String(packet.message).split(/\r?\n/);
-              lines.forEach(line => {
-                const clean = line.trim();
-                if (clean) this.parseNMEA(clean);
-              });
-            }
+            const parsed = JSON.parse(event.data);
+            this.processFirebasePayload(parsed);
           } catch (err) {}
         };
 
-        ws.onerror = () => {
-          if (this.socket !== ws) return;
-          this.updateStatus('SIGNAL DROP', '#d29922', 'Retrying Office AIS in 3s...');
-        };
+        es.onmessage = handleSsePacket;
+        es.addEventListener('put', handleSsePacket);
+        es.addEventListener('patch', handleSsePacket);
 
-        ws.onclose = () => {
+        es.onerror = () => {
           if (this.manualDisconnect || this.mode !== 'office') return;
-          this.updateStatus('RECONNECTING...', '#d29922', '4G/5G drop — reconnecting in 3s...');
-          this.reconnectTimer = setTimeout(() => {
-            if (!this.manualDisconnect && this.mode === 'office') {
-              this.connect(true);
-            }
-          }, 3000);
+          this.updateStatus('RECONNECTING...', '#d29922', '4G/5G drop — reconnecting Firebase...');
         };
       } catch (e) {
         this.updateStatus('CONN ERROR', '#f85149', e.message);
@@ -207,6 +227,7 @@ const AISTraffic = {
       }
     }
   },
+
   parseNMEA(sentence) {
     if (!sentence.startsWith('!AIVDM') && !sentence.startsWith('!AIVDO')) return;
     const isOwnShip = sentence.startsWith('!AIVDO');

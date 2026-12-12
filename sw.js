@@ -1,4 +1,4 @@
-const APP_CACHE = 'pilot-ppu-app-v2';
+const APP_CACHE = 'pilot-ppu-app-v3';
 const TILE_CACHE = 'pilot-ppu-charts-v2';
 
 // Core app files to cache for instant offline startup
@@ -55,10 +55,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = event.request.url;
 
-  // Never intercept live WebSocket or ntfy.sh requests
-  if (url.includes('ntfy.sh') || event.request.method !== 'GET') {
+  // Never intercept live Firebase Realtime DB stream requests
+  if (url.includes('firebasedatabase.app') || url.includes('firebaseio.com') || event.request.method !== 'GET') {
     return;
   }
+
 
   const isMapTile =
     url.includes('arcgisonline.com') ||

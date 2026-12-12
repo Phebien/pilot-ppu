@@ -145,13 +145,13 @@
       <div class="ddm-group">
         <label>Connection Mode</label>
         <select id="ais-mode" style="width:100%; background:#161b22; border:1px solid #30363d; color:#e6edf3; padding:4px; border-radius:4px; font-size:11px;">
-          <option value="office">Port Klang Live (Office ntfy.sh)</option>
+          <option value="office">Port Klang Live (Office Firebase)</option>
           <option value="wifi">Pilot Plug / KSN55-C Wi-Fi</option>
         </select>
       </div>
       <div id="ais-net-fields" class="ddm-group">
-        <label>Secret ntfy.sh Topic Name</label>
-        <input type="text" id="ais-ntfy-topic" placeholder="Enter your secret topic..." style="width:100%; background:#161b22; border:1px solid #30363d; color:#e6edf3; padding:4px; border-radius:4px; font-size:11px; font-family:monospace;">
+        <label>Firebase Database URL</label>
+        <input type="text" id="ais-fb-url" placeholder="https://firebasedatabase.app" style="width:100%; background:#161b22; border:1px solid #30363d; color:#e6edf3; padding:4px; border-radius:4px; font-size:11px; font-family:monospace;">
       </div>
       <div id="ais-wifi-fields" class="ddm-group hidden">
         <label>Local WebSocket Bridge (WS URL)</label>
@@ -161,7 +161,7 @@
         <button id="btn-ais-connect" class="mini-btn primary">Connect</button>
         <button id="btn-ais-clear" class="mini-btn danger">Clear Targets</button>
       </div>
-      <div id="ais-info" style="font-size:10px; margin-top:5px; color:#8b949e;">Enter secret topic and tap Connect.</div>
+      <div id="ais-info" style="font-size:10px; margin-top:5px; color:#8b949e;">Enter Firebase URL and tap Connect.</div>
     </div>
 
 
